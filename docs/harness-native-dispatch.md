@@ -65,3 +65,4 @@ node scripts/deploy-native-dispatch.mjs --profile <name>   # 非默认 profile
 - 从 GitHub 匿名浅克隆 `harness/native-dispatch`：远端 tree 与本地发布树相同；15 项不依赖第三方包的测试通过。`test-native-dispatch-graph.mjs` 需要 `esbuild`，在未安装依赖的克隆中跳过。
 - 远端跟踪文件扫描：无 `node_modules`、`.env`、`dist-app`、令牌或私钥。
 - 未验证：在真实模型中执行一次分发（默认模型规划、按目录选型、子会话输出回填）。请在重启 Harness 后自行确认。
+- 用本机真实模型目录（28 条条目、14 个可路由模型、3 个 provider）验证了解析：规划默认值是 Harness 设置里的默认模型（本机为 `deepseek-official/deepseek-flash`），不再是固定写死的 provider。这是与上游实现的实质差异，升级后分发会跟随你当前选择的默认模型。
