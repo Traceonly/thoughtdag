@@ -50,7 +50,8 @@ node --test (Get-ChildItem scripts/test-native-dispatch*.mjs | Where-Object Name
 
 基线 `b1678487`（v0.5.29），发布分支含两个提交、45 个变更文件。
 
-- 本地发布检出执行 `npm ci` 后：18 项 `test-native-dispatch*` 隔离测试通过；浏览器回归通过，覆盖普通问答、确认前展示任务型号、确认后并行分发、结果回填与长结果折叠。
+- 本地发布检出执行 `npm ci` 后：19 项 `test-native-dispatch*` 隔离测试通过；浏览器回归通过，覆盖普通问答、确认前展示任务型号、确认后并行分发、结果回填与长结果折叠。
+- 计划中的任务会按宿主公布的上下文窗口校验：装不进所选模型时，改用能容纳它的最小模型；没有任何模型能容纳时在分发前报错。未公布窗口的模型不做容量断言。
 - 从 GitHub 匿名浅克隆 `harness/native-dispatch`：远端 tree 与本地发布树相同；15 项不依赖第三方包的测试通过。`test-native-dispatch-graph.mjs` 需要 `esbuild`，在未安装依赖的克隆中跳过。
 - 远端跟踪文件扫描：无 `node_modules`、`.env`、`dist-app`、令牌或私钥。
 - 未验证：在真实模型中执行一次分发（默认模型规划、按目录选型、子会话输出回填）。请在重启 Harness 后自行确认。
