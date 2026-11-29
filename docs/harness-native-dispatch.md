@@ -45,3 +45,12 @@ node --test (Get-ChildItem scripts/test-native-dispatch*.mjs | Where-Object Name
 2. 排除 `.env`、令牌、个人 profile、会话日志、安装备份、`node_modules` 和本机构建缓存。
 3. 改造通过回归后推送 fork 的发布分支，为可复刻版本打标签；如需二进制分发，只上传构建产物或插件 tarball 到 GitHub Releases。
 4. 上游更新先在维护分支合并并验证，再发布新标签；不强制覆盖其他机器正在使用的版本。
+
+## 验证状态
+
+基线 `b1678487`（v0.5.29），发布分支含两个提交、45 个变更文件。
+
+- 本地发布检出执行 `npm ci` 后：18 项 `test-native-dispatch*` 隔离测试通过；浏览器回归通过，覆盖普通问答、确认前展示任务型号、确认后并行分发、结果回填与长结果折叠。
+- 从 GitHub 匿名浅克隆 `harness/native-dispatch`：远端 tree 与本地发布树相同；15 项不依赖第三方包的测试通过。`test-native-dispatch-graph.mjs` 需要 `esbuild`，在未安装依赖的克隆中跳过。
+- 远端跟踪文件扫描：无 `node_modules`、`.env`、`dist-app`、令牌或私钥。
+- 未验证：在真实模型中执行一次分发（默认模型规划、按目录选型、子会话输出回填）。请在重启 Harness 后自行确认。
