@@ -1,4 +1,5 @@
 import { prepareDispatch } from './native-dispatch.js';
+import { estimateTokens, fitRoute } from './native-dispatch-models.js';
 
 export const PLAN_INSTRUCTION = `Produce a JSON object with a tasks array containing 2–5 tasks. Each task has id, prompt, and dependencies (an array of task IDs). Create independent document analysis tasks and one final synthesis task depending on all preceding tasks. Workers analyze supplied text only: no tools, network access, shell commands, or filesystem changes. Use the goal's language. Return JSON only.`;
 
@@ -24,7 +25,12 @@ export function createDispatchPlanner(generate, models) {
     return tasks.map(task => {
       const modelId = task.modelId ?? models.defaultId;
       if (!models.routes.has(modelId)) throw new Error('Planner selected a model outside the Harness catalog');
-      return { ...task, modelId };
+      // A chosen model must be able to hold the prompt it was chosen for;
+      // when it cannot, widen to the smallest route that can rather than
+      // dispatching a task the model cannot finish.
+      const route = fitRoute(models.routes, modelId, estimateTokens(task.prompt));
+      if (!route) throw new Error('No available model can hold a planned task');
+      return { ...task, modelId: route.id };
     });
   };
 }
