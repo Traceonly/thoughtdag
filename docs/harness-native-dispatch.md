@@ -39,6 +39,16 @@ node --test (Get-ChildItem scripts/test-native-dispatch*.mjs | Where-Object Name
 
 更新服务端文件后必须完整退出并重新启动 Harness，刷新网页只会更新前端。重启后验证普通问答、画布确认、原生依赖边、结果回填和完成节点的缩放折叠。不要将此预设用于其他工作流。
 
+安装包已装好、只想替换成本分支的构建时，可以用脚本完成构建、备份、复制和校验：
+
+```powershell
+node scripts/deploy-native-dispatch.mjs --check            # 只校验，不改文件
+node scripts/deploy-native-dispatch.mjs                    # 构建 → 备份 → 安装 → 校验
+node scripts/deploy-native-dispatch.mjs --profile <name>   # 非默认 profile
+```
+
+脚本要求 `~/.dsh/profiles/<profile>/node_modules/dsh-thoughtdag` 已存在。桌面端正在运行时，Windows 会锁住已加载的后端模块并报 `EIO`；先完全退出（含托盘）再执行。备份写在仓库上一级目录。
+
 ## 同步与发布
 
 1. 从上游固定基线建分支，审计差异，只加入必要源码、测试和跨机部署文档。保留上游历史与许可证。
