@@ -19,6 +19,7 @@ export const en = {
   'landing.roleTrayTitle': 'Set a role (optional system prompt): the first question gets answered from this perspective',
   'landing.roleLabel': 'Role (System Prompt)',
   'landing.send': 'Send',
+  'dispatch.prepare': 'Prepare dispatch',
   'landing.extracting': 'Extracting...',
   'landing.attach': 'Attach files',
   'landing.howItWorks': 'How it works',

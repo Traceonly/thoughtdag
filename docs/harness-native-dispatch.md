@@ -1,0 +1,43 @@
+# ThoughtDAG · Harness 原生任务分发
+
+上游：[chenxiachan/thoughtdag](https://github.com/chenxiachan/thoughtdag)，基线 `b1678487fa8f7029d27c217fad5e9ae773158f97`，保留 MIT 许可证。推荐使用个人 GitHub fork，并用 `harness/native-dispatch` 分支维护改造；`upstream` 指向原作者，`origin` 指向自己的 fork。公网 fork 是公开的；若需要控制可见性，则使用导入上游 Git 历史的私有独立仓库。
+
+## 在另一台机器构建
+
+使用 Node.js 24、npm 和已安装的 DeepSeek Harness。克隆发布仓库后切换到发布分支或固定标签，从仓库根目录执行：
+
+```powershell
+npm ci
+$env:VITE_TD_NATIVE_DISPATCH = '1'
+node dsh/scripts/build.mjs .
+node --test (Get-ChildItem scripts/test-native-dispatch*.mjs | Where-Object Name -ne test-native-dispatch-browser.mjs | ForEach-Object FullName)
+```
+
+构建输出为 `dsh/dist-app`，服务端为 `dsh/lib`。备份本机安装后，把构建产物和服务端模块同步到对应的 `dsh-thoughtdag` 插件目录，或在 `dsh` 目录打包为 npm tarball 并用宿主的插件安装方式安装。不要从旧电脑复制会话、凭据、画布数据或整个 Harness 配置。
+
+在目标 Harness profile 的 Cordis 补丁中加入专用文本预设和插件配置（若已有同 ID 行，请合并）：
+
+```yaml
+- insert:
+    - id: thoughtdag-dispatch-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: thoughtdag-text-only
+        name: ThoughtDAG text-only dispatch
+        plugins: []
+- id: thoughtdag
+  name: dsh-thoughtdag
+  config:
+    nativeDispatchPreset: thoughtdag-text-only
+```
+
+在目标机器独立登录模型供应商，并在 Harness 设置中选定可用的默认文本模型。规划调用使用该默认值；任务未指定型号时沿用同一默认型号，指定时只接受该宿主目录当前列出的文本型号。画布确认前可查看每张任务卡的型号；若执行前型号已从目录移除，受影响的任务会失败，不会静默改用其他模型。
+
+更新服务端文件后必须完整退出并重新启动 Harness，刷新网页只会更新前端。重启后验证普通问答、画布确认、原生依赖边、结果回填和完成节点的缩放折叠。不要将此预设用于其他工作流。
+
+## 同步与发布
+
+1. 从上游固定基线建分支，审计差异，只加入必要源码、测试和跨机部署文档。保留上游历史与许可证。
+2. 排除 `.env`、令牌、个人 profile、会话日志、安装备份、`node_modules` 和本机构建缓存。
+3. 改造通过回归后推送 fork 的发布分支，为可复刻版本打标签；如需二进制分发，只上传构建产物或插件 tarball 到 GitHub Releases。
+4. 上游更新先在维护分支合并并验证，再发布新标签；不强制覆盖其他机器正在使用的版本。

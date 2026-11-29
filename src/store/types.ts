@@ -71,6 +71,7 @@ export interface NodeSlice {
 }
 
 export interface AddQuestionOptions {
+  collaboration?: boolean;
   parentId?: string;
   /** Selected text this node explores; also marks the node as an orange branch. */
   branchContext?: string;
@@ -87,7 +88,7 @@ export interface AddQuestionOptions {
 
 export interface LlmSlice {
   addQuestion: (question: string, opts?: AddQuestionOptions) => void;
-  editQuestion: (nodeId: string, question: string) => void;
+  editQuestion: (nodeId: string, question: string, collaboration?: boolean) => void;
   /** A paradigm human turn: record the question WITHOUT generating (the
    *  answers belong to downstream prompt nodes), then advance the cascade. */
   submitHumanTurn: (nodeId: string, question: string) => void;

@@ -11,6 +11,7 @@ import { isViewerMode } from '../../lib/viewer';
 import { collectExploreMarksKey, type ExploreMark } from '../../lib/explore-marks';
 import { withinOneCodeBlock } from '../../lib/highlight-match';
 import ReasoningDisclosure from '../ui/ReasoningDisclosure';
+import { NodeCollaboration } from '../ui/NodeCollaboration';
 import { ApprovalCard, DecisionsDisclosure } from '../ui/ApprovalCard';
 import { AgentTrace } from '../ui/AgentTrace';
 import { AgentRerunButton } from '../ui/AgentRerunButton';
@@ -167,6 +168,7 @@ export default function ResponseSection({
         )}
       </div>
 
+      {data.collaborationSessionId && !isViewerMode && <NodeCollaboration key={data.collaborationSessionId} sessionId={data.collaborationSessionId} runId={data.collaborationRunId} />}
       {data.isLoading && data.pendingApprovals?.length ? (
         <div className="py-1 flex flex-col gap-1.5">{data.pendingApprovals.map((req) => <ApprovalCard key={req.id} nodeId={nodeId} request={req} />)}</div>
       ) : data.isLoading && data.agentTrace && data.agentTrace.length > 0 && (!data.response || data.restreaming) ? (

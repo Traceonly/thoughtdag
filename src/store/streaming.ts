@@ -152,6 +152,7 @@ export async function runNodeGeneration(
   get: Get,
   nodeId: string,
   opts: {
+    collaboration?: boolean;
     question: string;
     messages: ContextMessage[];
     images?: ImageAttachment[];
@@ -186,7 +187,7 @@ export async function runNodeGeneration(
   set((state) => ({
     nodes: state.nodes.map((n) =>
       n.id === nodeId
-        ? { ...n, data: { ...n.data, generationFailed: undefined, reasoning: undefined, restreaming: n.data.response ? true : undefined } }
+        ? { ...n, data: { ...n.data, generationFailed: undefined, reasoning: undefined, collaborationSessionId: undefined, collaborationRunId: undefined, restreaming: n.data.response ? true : undefined } }
         : n
     ),
   }));
@@ -200,7 +201,8 @@ export async function runNodeGeneration(
   // never silently mismatched between execution and provenance.
   const pinnedRaw = get().nodes.find((n) => n.id === nodeId)?.data.model;
   let pinnedModel = pinnedRaw;
-  const modelData = await getModelsOnce();
+  const modelData = await getModelsOnce().catch(() => null);
+  if (!isCurrent()) return;
   const serverDefaultModel: string | null = modelData?.default ?? null;
   if (pinnedRaw && modelData && modelData.models.length > 0) {
     const r = reconcileModelId(pinnedRaw, modelData.models);
@@ -219,9 +221,15 @@ export async function runNodeGeneration(
   // become that turn's mirror (and the live mirror not append it again).
   // Resolved ONCE, here: the picker may change while this node runs, and the
   // node must record what it was asked with, not what the picker says later
-  const requestedModel = pinnedModel ?? useUiStore.getState().selectedModel ?? serverDefaultModel ?? undefined;
-  const harnessRoute = await harnessOutbound(nodeId, requestedModel);
-  const agentRoute = harnessRoute ? undefined : await agentOutbound(requestedModel, nodeId);
+  let requestedModel = pinnedModel ?? useUiStore.getState().selectedModel ?? serverDefaultModel ?? undefined;
+  if (opts.collaboration && !isHarnessAgentModel(requestedModel)) {
+    const agentModels = modelData?.models.filter(m => isHarnessAgentModel(m.id)) ?? [];
+    requestedModel = agentModels.find(m => m.id === `harness/agent/${requestedModel}`)?.id
+      ?? agentModels.find(m => m.id === 'harness/agent/deepseek-account/deepseek-flash')?.id
+      ?? 'harness/agent';
+  }
+  let harnessRoute: Awaited<ReturnType<typeof harnessOutbound>>;
+  let agentRoute: Awaited<ReturnType<typeof agentOutbound>>;
   let harnessSession: string | undefined;
   let harnessTurn: { session: string; turn: number | null; userMessageId: string | null; seq: number | null } | null = null;
   // the turn is claimed the moment the bridge names it (mid-generation), so a
@@ -263,11 +271,12 @@ export async function runNodeGeneration(
         const reasoningTokens = kept.some(({ rt }) => rt) ? [...kept.map(({ rt }) => rt), undefined] : undefined;
         const generatedAts = [...kept.map(({ at }) => at), now];
         const editedAts = [...kept.map(({ ed }) => ed), undefined];
-        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, agentTrace: undefined, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
+        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, agentTrace: undefined, recallProgress: null, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
       }),
     }));
   };
 
+  try {
   // Ambient memory rides the system layer of ordinary generations only —
   // paradigm machine steps stay memory-free (experimental control), digests
   // must stay faithful to the material (no personalization), and
@@ -328,7 +337,12 @@ export async function runNodeGeneration(
   if (isAgentModel(requestedModel) || isHarnessAgentModel(requestedModel)) messages = recordsForAgent(messages);
   else if (declaresTools(requestedModel, toolPrefsNow())) messages = recordsWithTools(messages);
 
-  try {
+    if (!isCurrent()) return;
+    harnessRoute = await harnessOutbound(nodeId, requestedModel, opts.collaboration);
+    if (opts.collaboration && !harnessRoute) throw new Error('宿主智能体桥接未就绪，请重新打开 ThoughtDAG。');
+    agentRoute = harnessRoute ? undefined : await agentOutbound(requestedModel, nodeId);
+    if (!isCurrent()) return;
+    if (abortController.signal.aborted) throw new DOMException('Stopped', 'AbortError');
     // Context budget: browser-configured models carry their probed window.
     // When the wired context alone clearly exceeds it, fail fast with the
     // reason (and no spend) instead of a guaranteed upstream 400. countTokens
@@ -445,7 +459,11 @@ export async function runNodeGeneration(
         }));
       },
       onSources: (sources) => { references = sources; },
-      onHarnessSession: (session) => { harnessSession = session; },
+      onHarnessSession: (session, _continued, run) => {
+        if (!isCurrent()) return;
+        harnessSession = session;
+        if (opts.collaboration) set(state => ({ nodes: state.nodes.map(n => n.id === nodeId ? { ...n, data: { ...n.data, collaborationSessionId: session, collaborationRunId: run } } : n) }));
+      },
       onAgentTool: (call) => {
         if (!isCurrent()) return;
         const now = new Date().toISOString();
@@ -472,6 +490,7 @@ export async function runNodeGeneration(
         set((state) => ({ nodes: state.nodes.map((n) => n.id === nodeId && n.data.agentSession ? { ...n, data: { ...n.data, agentSession: { ...n.data.agentSession, changes } } } : n) }));
       },
       onHarnessTurn: (turn) => {
+        if (!isCurrent()) return;
         harnessTurn = turn;
         if (harnessRoute && !harnessClaim) harnessClaim = claimHarnessTurn(set, nodeId, harnessRoute, turn).catch(() => false);
       },
@@ -516,7 +535,7 @@ export async function runNodeGeneration(
       onReasoning: (_chunk, fullSoFar) => {
         pushStream({ reasoning: fullSoFar });
       },
-    }, toolPrefsNow(), pinnedModel, harnessRoute ?? (agentRoute ? { ...agentRoute, nodeId } : undefined));
+    }, toolPrefsNow(), (opts.collaboration || window.desktopSessions) ? requestedModel : pinnedModel, harnessRoute ?? (agentRoute ? { ...agentRoute, nodeId } : undefined));
     flushStream();
     if (!isCurrent()) return; // superseded while finishing: drop everything
     activeAbortControllers.delete(nodeId);
@@ -542,6 +561,7 @@ export async function runNodeGeneration(
       const ledgerAdvanced = harnessClaim ? await harnessClaim : false;
       await stampHarnessTurn(set, get, nodeId, { question, response }, harnessRoute, harnessSession, harnessTurn, ledgerAdvanced);
     }
+    if (opts.collaboration) return; // The planning turn is not the team result.
     onSuccess?.(response);
     get().settleNode(nodeId);
     // The ladder sees the thread as its own plaques (lib/ladder-context.ts), not the compiled conversation: in the

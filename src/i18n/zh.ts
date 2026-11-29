@@ -19,6 +19,7 @@ export const zh: Record<keyof typeof en, string> = {
   'landing.roleTrayTitle': '设置角色（可选的 System Prompt）：第一问将以这个视角回答',
   'landing.roleLabel': '角色（System Prompt）',
   'landing.send': '发送',
+  'dispatch.prepare': '准备任务分发',
   'landing.extracting': '解析中…',
   'landing.attach': '添加附件',
   'landing.docStart': '或者，把文档拖进来，从阅读开始探索',

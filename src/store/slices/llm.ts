@@ -170,7 +170,7 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
       ),
     }));
 
-    await runNodeGeneration(set, get, id, { question, messages: contextMessages, images: contextImages, sources: ctx.sources });
+    await runNodeGeneration(set, get, id, { question, messages: contextMessages, images: contextImages, sources: ctx.sources, collaboration: opts.collaboration });
   },
 
   /**
@@ -370,8 +370,8 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
     triggerParadigmCascade(get, nodeId);
   },
 
-  editQuestion: async (nodeId: string, question: string) => {
-    if (condenseGuard()) return;
+  editQuestion: async (nodeId: string, question: string, collaboration = false) => {
+    if (condenseGuard() || (collaboration && get().nodes.find(n => n.id === nodeId)?.data.isLoading)) return;
     get().pushHistory();
     get().logEvent('edit-question', nodeId, { chars: question.length });
     // Staleness seed: descendants keep answers written against the OLD
@@ -417,7 +417,7 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
     // Append, never replace: the old (question, answer) pairs stay switchable
     // — an edited question must not orphan or erase the versions written
     // against the old wording.
-    await runNodeGeneration(set, get, nodeId, { question, messages: contextMessages, images: editCtx.images, versionMode: 'append', sources: editCtx.sources });
+    await runNodeGeneration(set, get, nodeId, { question, messages: contextMessages, images: editCtx.images, versionMode: 'append', sources: editCtx.sources, collaboration });
   },
 
   regenerate: async (nodeId: string) => {

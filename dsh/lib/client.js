@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     module.exports.apply = ctx => {
       const currentSession = () => {
         const snapshot = ctx.sessions.list.getSnapshot()
-        const id = snapshot.current
+        const id = 'current' in snapshot ? snapshot.current : Object.values(snapshot.byId).find(row => (row.retainedBy?.mainView ?? 0) > 0)?.id
         if (id === undefined) return null
         const session = snapshot.byId[id]
         return session === undefined ? null : { id, title: session.displayTitle ?? null, cwd: session.cwd ?? null }
@@ -223,7 +223,31 @@ window.__ModuleLoader__.load({
       const close = () => { if (panelMode) { try { ctx.layout.selectPanel(null) } catch { closePanel() } } else closeFallback() }
 
       window.addEventListener('message', event => {
-        if (event.origin !== location.origin || event.data?.source !== 'dsh-thoughtdag') return
+        if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.source !== 'dsh-thoughtdag') return
+        if (event.data.type === 'td:team-children' || event.data.type === 'td:team-open') {
+          const { parentSessionId, requestId, childSessionIds, childSessionId } = event.data
+          if (overlay.hidden || typeof parentSessionId !== 'string' || currentSession()?.id !== parentSessionId) return
+          const resolveAddresses = async () => {
+            if (typeof ctx.sessions.refreshSubagents === 'function') await ctx.sessions.refreshSubagents(parentSessionId)
+            else await ctx.sessions.refreshProjections?.(parentSessionId)
+            const ids = event.data.type === 'td:team-open' ? [childSessionId] : childSessionIds
+            if (!Array.isArray(ids)) return []
+            return ids.slice(0, 200).filter(id => typeof id === 'string').flatMap(id => {
+              const address = ctx.sessions.subagentAddress?.(id)
+              return address?.parentSessionId === parentSessionId && address.childSessionId === id && address.mode === 'continuable' ? [address] : []
+            })
+          }
+          void resolveAddresses().then(addresses => {
+            if (overlay.hidden || currentSession()?.id !== parentSessionId) return
+            if (event.data.type === 'td:team-children') return send('td:team-children-result', { parentSessionId, requestId, addresses })
+            if (addresses.length !== 1) throw new Error('Member session address is unavailable')
+            if (typeof ctx.uiWorkspace?.openSession === 'function') ctx.uiWorkspace.openSession(addresses[0])
+            else if (typeof ctx.sessions.openSubagent === 'function') ctx.sessions.openSubagent(addresses[0])
+            else throw new Error('Subagent navigation is unavailable')
+            close()
+          }).catch(() => send('td:team-error', { parentSessionId, requestId }))
+          return
+        }
         if (event.data.type === 'td:close') return close()
         // the canvas asks for a working directory: open the harness's own
         // picker and hand the path back (null when cancelled; unsupported
@@ -240,6 +264,7 @@ window.__ModuleLoader__.load({
             .catch(() => send('td:picked-cwd', { requestId, path: null, unsupported: true }))
           return
         }
+        if (event.data.type === 'td:team-current') { if (!overlay.hidden) syncCurrent(); return }
         if (event.data.type === 'td:request-current') {
           // the SPA has booted and shows its own switch: in fallback mode the pill steps aside
           spaReady = true

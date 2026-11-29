@@ -228,7 +228,7 @@ export interface StreamCallbacks {
   onAgentSession?: (session: { runtime: import('../types').AgentRuntime; sessionId: string | null; sessionFile: string | null; cwd: string }) => void;
   /** Inside DeepSeek Harness: the harness session this generation ran in
       (a fresh one, or the mirrored session it continued). */
-  onHarnessSession?: (session: string, continued: boolean) => void;
+  onHarnessSession?: (session: string, continued: boolean, collaborationRun?: string) => void;
   /** Inside DeepSeek Harness: the dsh turn a harness-agent question created —
       the canvas node becomes that turn's mirror. */
   onHarnessTurn?: (turn: { session: string; turn: number | null; userMessageId: string | null; seq: number | null }) => void;
@@ -275,7 +275,7 @@ export async function llmCallStream(
   /** Agent lanes only: which working directory the turn runs in, which
       session it continues, or which DSH session+turn anchor it forks from.
       The harness fields are ignored by every non-Harness backend. */
-  harness?: { cwd?: string; session?: string; forkSession?: string; forkAnchor?: string; sessionPath?: string; forkEntryId?: string; nodeId?: string; continue?: boolean; permission?: 'auto' | 'allow' },
+  harness?: { collaboration?: boolean; cwd?: string; session?: string; forkSession?: string; forkAnchor?: string; sessionPath?: string; forkEntryId?: string; nodeId?: string; continue?: boolean; permission?: 'auto' | 'allow' },
 ): Promise<string> {
   // On the Workers deployment, OpenRouter models stream straight from the
   // browser — the proxy's CPU allowance can't survive big contexts + heavy
@@ -299,6 +299,7 @@ export async function llmCallStream(
 
   // One pass through whichever lane this deployment uses (browser-direct on
   // Workers, the local proxy everywhere else — including the desktop app).
+  if (harness?.collaboration) return proxyStream(images, onChunk);
   const sendOnce = async (imgs: ImageAttachment[] | undefined, chunkCb: typeof onChunk): Promise<string> => {
     const direct = directProvider(modelId);
     if (direct && modelId) {
@@ -417,7 +418,7 @@ export async function llmCallStream(
           }
           // Harness routing frames (only the embedded dsh bridge sends them)
           if (typeof parsed.harnessSession === 'string') {
-            cbs.onHarnessSession?.(parsed.harnessSession, !!parsed.continued);
+            cbs.onHarnessSession?.(parsed.harnessSession, !!parsed.continued, typeof parsed.collaborationRun === 'string' ? parsed.collaborationRun : undefined);
           }
           if (parsed.harnessTurn?.session) {
             cbs.onHarnessTurn?.(parsed.harnessTurn);

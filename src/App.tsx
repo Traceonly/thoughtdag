@@ -36,6 +36,10 @@ import DiagnosticsPanel from './components/DiagnosticsPanel';
 import MaterialReader from './components/MaterialReader';
 import ProjectSwitcher from './components/ProjectSwitcher';
 import SessionAtlas from './components/SessionAtlas';
+import { AskTogether } from './components/ui/NodeCollaboration';
+import { nativeDispatchPreview } from './components/ui/NativeDispatchControl';
+import HarnessTeams from './components/HarnessTeams';
+import { IN_HARNESS as HAS_HARNESS_TEAMS } from './lib/embedded';
 import { useStore } from './store';
 import { undoState } from './store/slices/history';
 import { shownStaleIds } from './lib/stale-judge';
@@ -235,6 +239,8 @@ function Canvas() {
   const highlightCount = useStore((s) => s.nodes.reduce((sum, n) => sum + (n.data.highlights?.length ?? 0), 0));
   const materialCount = useStore((s) => s.nodes.reduce((sum, n) =>
     sum + (n.data.attachments?.length ?? 0) + (['note', 'link'].includes(n.data.stepKind ?? '') ? 1 : 0), 0));
+  const [teamToolbar, setTeamToolbar] = useState<HTMLDivElement | null>(null);
+  const [teamFocused, setTeamFocused] = useState(false);
   const rfInstance = useRef<ReactFlowInstance<ThoughtNodeType, ThoughtEdge> | null>(null);
   // Arrival focus, runtime lane: a harvest appends to the LIVE canvas (no
   // remount, so onInit never fires) — consume the one-shot here instead.
@@ -540,7 +546,7 @@ function Canvas() {
   useEffect(() => {
     if (nodes.length > prevNodeCount.current && rfInstance.current) {
       const newest = nodes[nodes.length - 1];
-      if (newest) {
+      if (newest && !newest.data.nativeDispatch) {
         setTimeout(() => centerNode(newest, { zoom: 1, duration: 400, offX: 220 }), 100);
       }
     }
@@ -831,9 +837,10 @@ function Canvas() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode]);
 
-  const handleSubmit = () => {
+  const handleSubmit = (collaboration = false) => {
     if (!inputValue.trim()) return;
     addQuestion(inputValue.trim(), {
+      collaboration,
       rolePrompt: rootRole.trim() || undefined,
       initialAttachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
     });
@@ -1245,6 +1252,7 @@ function Canvas() {
         ) : (
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
         )}
+        {!nativeDispatchPreview && HAS_HARNESS_TEAMS && !isViewerMode && !isParadigm && teamToolbar && <HarnessTeams toolbar={teamToolbar} onFocusChange={setTeamFocused} x={displayNodes.reduce((right, node) => Math.max(right, node.position.x + (node.measured?.width ?? node.width ?? 520)), 0) + 100} />}
         <ZoomTierTag />
         <ThoughtMapPill panelShiftWidth={panelOpen ? livePanelWidth : 0} />
         <TimelineBar />
@@ -1309,7 +1317,7 @@ function Canvas() {
           </div>
         </div>
       )}
-      {!hasNodes && !isParadigm && !isViewerMode && (
+      {!hasNodes && !isParadigm && !isViewerMode && !teamFocused && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
           {/* Watermark: faint DAG sketches anchoring the corners */}
           <svg className="absolute -left-10 top-[8%] w-[360px] h-[300px] opacity-[0.35] pointer-events-none" viewBox="0 0 360 300" aria-hidden>
@@ -1428,8 +1436,12 @@ function Canvas() {
                   className="hidden"
                   onChange={(e) => { handleFileUpload(e.target.files || []); e.target.value = ''; }}
                 />
+                {nativeDispatchPreview ? <button type="button" disabled={!inputValue.trim() || pendingAttachments.length > 0} className="rounded-xl px-3 py-2 text-sm text-accent disabled:opacity-30" onClick={() => {
+                  const id = spawnAskNode(flowPosAt(null));
+                  useUiStore.getState().setDraft(`ask:${id}`, inputValue.trim());
+                }}>{t('dispatch.prepare')}</button> : !pendingAttachments.some(a => a.isExtracting) && <AskTogether question={inputValue} submit={() => handleSubmit(true)} />}
                 <button
-                  onClick={handleSubmit}
+                  onClick={() => handleSubmit()}
                   disabled={!inputValue.trim() || pendingAttachments.some(a => a.isExtracting)}
                   className="bg-accent hover:bg-accent-strong disabled:opacity-30 disabled:cursor-not-allowed text-white text-sm px-5 py-2 rounded-xl transition-all"
                 >
@@ -1679,6 +1691,7 @@ function Canvas() {
         {!isParadigm && <AgentCwdChip />}
         {!isParadigm && <AgentPermissionChip />}
         {!isParadigm && <ModelPicker />}
+        {!nativeDispatchPreview && HAS_HARNESS_TEAMS && !isParadigm && <div ref={setTeamToolbar} className="contents" />}
         {/* Landing convenience only: inside the canvas the picker's own
             empty state (Connect a model) is the door — no twin key icon. */}
         {!hasNodes && (

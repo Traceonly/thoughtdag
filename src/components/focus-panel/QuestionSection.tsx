@@ -4,7 +4,9 @@ import { useStore } from '../../store';
 import { isImeComposing } from '../../utils';
 import { useT } from '../../i18n';
 import { isViewerMode } from '../../lib/viewer';
-import { toast } from '../../lib/ui-store';
+import { toast, useUiStore } from '../../lib/ui-store';
+import { AskTogether } from '../ui/NodeCollaboration';
+import { nativeDispatchPreview } from '../ui/NativeDispatchControl';
 import SearchToggles from '../ui/SearchToggles';
 import { Markdown } from '../Markdown';
 
@@ -35,7 +37,15 @@ export default function QuestionSection({
 
   // the draft starts as the question itself: an edit begun on the card (its double-click sets the shared
   // flag) opens here with the text in place; the panel remounts on every edit start (index.tsx keys it)
-  const [editValue, setEditValue] = useState(question);
+  const [localEdit, setLocalEdit] = useState(question);
+  const draftKey = `ask:${nodeId}`;
+  const sharedAsk = useUiStore(s => s.drafts[draftKey] ?? '');
+  const useSharedAsk = awaiting && !isHuman && !question;
+  const editValue = useSharedAsk ? sharedAsk : localEdit;
+  const setEditValue = (value: string) => {
+    if (useSharedAsk) useUiStore.getState().setDraft(draftKey, value);
+    else setLocalEdit(value);
+  };
 
   const handleDoubleClickQuestion = () => {
     setEditValue(question);
@@ -48,12 +58,14 @@ export default function QuestionSection({
     setEditing(nodeId, true);
   };
 
-  const handleEditSubmit = () => {
+  const handleEditSubmit = (collaboration = false) => {
     if (!editValue.trim()) return;
     // Unchanged question: close the editor, never regenerate
-    if (editValue.trim() === question) { setEditing(nodeId, false); return; }
+    const data = useStore.getState().nodes.find(n => n.id === nodeId)?.data;
+    if (!collaboration && editValue.trim() === question && (isHuman || (data?.response && !data.generationFailed))) { setEditing(nodeId, false); return; }
     if (isHuman) submitHumanTurn(nodeId, editValue.trim());
-    else editQuestion(nodeId, editValue.trim());
+    else editQuestion(nodeId, editValue.trim(), collaboration);
+    if (useSharedAsk) useUiStore.getState().setDraft(draftKey, '');
   };
 
   const handleEditKeyDown = (e: React.KeyboardEvent) => {
@@ -105,11 +117,13 @@ export default function QuestionSection({
             rows={3}
             autoFocus
           />
+          {awaiting && !isHuman && !nativeDispatchPreview && <AskTogether question={editValue} submit={() => handleEditSubmit(true)} />}
           {!awaiting && !isHuman && (
             <div className="flex items-center justify-end gap-2 mt-1.5">
               {/* the node's own switches, what a re-ask runs with; mousedown defaulted away so the textarea keeps focus */}
               <div className="mr-auto flex items-center gap-1" onMouseDown={(e) => e.preventDefault()} data-edit-toggles>
                 <SearchToggles nodeId={nodeId} size={15} />
+                 {!nativeDispatchPreview && <AskTogether question={editValue} submit={() => handleEditSubmit(true)} />}
               </div>
               <button
                 onMouseDown={(e) => e.preventDefault()}
@@ -121,7 +135,7 @@ export default function QuestionSection({
               </button>
               <button
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={handleEditSubmit}
+                onClick={() => handleEditSubmit()}
                 disabled={!editValue.trim()}
                 className="text-xs bg-accent hover:bg-accent-strong disabled:opacity-30 disabled:cursor-not-allowed text-white px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
                 data-edit-submit

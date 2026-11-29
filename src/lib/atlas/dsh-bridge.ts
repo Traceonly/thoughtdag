@@ -364,7 +364,7 @@ async function activeCanvasCwd(): Promise<string | null> {
 }
 
 /** `permission`: the canvas's mode for this turn (absent = ask, the session as set). */
-type HarnessRoute = { cwd?: string; session?: string; forkSession?: string; forkAnchor?: string; permission?: 'auto' | 'allow' };
+type HarnessRoute = { collaboration?: boolean; cwd?: string; session?: string; forkSession?: string; forkAnchor?: string; permission?: 'auto' | 'allow' };
 
 /** For the node about to generate: the harness routing for its request, or
  *  undefined when not embedded / not a harness-agent question. A simple
@@ -373,7 +373,7 @@ type HarnessRoute = { cwd?: string; session?: string; forkSession?: string; fork
  *  forks at that parent's own turn, identified by its user-message id. Any
  *  richer wiring, or a parent without an exact turn anchor, gets a fresh
  *  session carrying the compiled canvas context. */
-export async function harnessOutbound(nodeId: string, model: string | undefined): Promise<HarnessRoute | undefined> {
+export async function harnessOutbound(nodeId: string, model: string | undefined, collaboration = false): Promise<HarnessRoute | undefined> {
   if (!window.desktopSessions || !isHarnessAgentModel(model)) return undefined;
   const { useProjects } = await import('../../store/projects');
   const { projects, activeId } = useProjects.getState();
@@ -387,6 +387,7 @@ export async function harnessOutbound(nodeId: string, model: string | undefined)
   // the canvas's permission mode rides along; the plugin applies it to this turn only
   const mode = projects.find((p) => p.id === activeId)?.agentGuard?.mode;
   const base = { ...(cwd ? { cwd } : {}), ...(mode === 'auto' || mode === 'allow' ? { permission: mode } : {}) };
+  if (collaboration) return { ...(cwd ? { cwd } : {}), collaboration: true };
   try {
     const { useStore } = await import('../../store');
     const ss = projects.find((p) => p.id === activeId)?.sourceSession;

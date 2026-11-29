@@ -68,6 +68,8 @@
 // atlas can open it, and the canvas gets its id in the first frame.
 
 import { randomUUID } from 'node:crypto'
+import { collaborationResult } from './collaboration-result.js'
+import { createNativeDispatchHost } from './native-dispatch-host.js'
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
@@ -1104,8 +1106,10 @@ async function runAgentTurn(ctx, body, emit, isClosed, { answerApprovals = true 
   // dsh mirror forks at the exact turn named by its user-message id, so later
   // turns (including sibling work) cannot leak into the branch. Otherwise a
   // fresh session receives the compiled canvas context.
-  const continueId = typeof body?.harness?.session === 'string' && body.harness.session ? body.harness.session : null
-  const forkId = typeof body?.harness?.forkSession === 'string' && body.harness.forkSession ? body.harness.forkSession : null
+  const collaboration = body?.harness?.collaboration === true
+  if (collaboration && !isAgentModelId(body?.model)) throw new HttpError(400, 'Collaboration requires a Harness agent model')
+  const continueId = !collaboration && typeof body?.harness?.session === 'string' && body.harness.session ? body.harness.session : null
+  const forkId = !collaboration && typeof body?.harness?.forkSession === 'string' && body.harness.forkSession ? body.harness.forkSession : null
   const forkAnchor = typeof body?.harness?.forkAnchor === 'string' && body.harness.forkAnchor ? body.harness.forkAnchor : null
   let sessionId = null
   let forkedFrom = null
@@ -1125,7 +1129,8 @@ async function runAgentTurn(ctx, body, emit, isClosed, { answerApprovals = true 
     const cwd = typeof body?.harness?.cwd === 'string' && body.harness.cwd ? body.harness.cwd : null
     sessionId = (await ctx.sessionController.create(await sessionCreateRequest(cwd))).sessionId
   }
-  emit({ harnessSession: sessionId, continued: sessionId === continueId, ...(forkedFrom ? { forkedFrom } : {}) })
+  const run = collaboration ? randomUUID() : null
+  emit({ harnessSession: sessionId, ...(run ? { collaborationRun: run } : {}), continued: sessionId === continueId, ...(forkedFrom ? { forkedFrom } : {}) })
   // a streaming caller can show and answer approvals; a one-shot caller
   // (/claude) cannot, so its requests fall through to the harness's own panel
   // turn/current are filled once our message enters the session: the approval
@@ -1228,7 +1233,8 @@ async function runAgentTurn(ctx, body, emit, isClosed, { answerApprovals = true 
     const inheritsSessionContext = (continueId && sessionId === continueId) || forkedFrom
     const injectContext = inheritsSessionContext ? (typeof body?.harness?.extraContext === 'string' ? body.harness.extraContext : '') : context
     if (injectContext) agent.inject({ id: 'td-' + randomUUID(), role: 'user', content: [{ type: 'text', text: injectContext }], source: SOURCE })
-    const promptContent = [{ type: 'text', text: question }]
+    const collaborationInstruction = `ThoughtDAG collaboration run: ${run}\nUse agent_teams_create with approval="required" to stage a plan. Split work among workers (provider deepseek-account, model deepseek-flash), with real dependencies. Do not spawn directly or approve the plan yourself. After native approval and only once the team is ready to deliver, publish a dedicated final assistant message containing only <thoughtdag-result run="${run}"> followed by the synthesized answer and </thoughtdag-result>. Do not include this wrapper during planning. If Agent Teams is unavailable, say so explicitly.`
+    const promptContent = [{ type: 'text', text: collaboration ? `${collaborationInstruction}\n\nUser question:\n${question}` : question }]
     for (const img of Array.isArray(body?.images) ? body.images : []) {
       if (img && typeof img.data === 'string' && IMAGE_MEDIA.has(img.mimeType)) promptContent.push({ type: 'image', mediaType: img.mimeType, data: img.data })
     }
@@ -1254,8 +1260,8 @@ async function visionModel(ctx) {
 }
 
 /** Resolve the requested model against the catalog, falling back to its default. */
-async function targetOf(ctx, requested) {
-  const payload = await modelsPayload(ctx)  // the harness's own; the person's interfaces are resolved before this is asked
+async function targetOf(ctx, requested, payload) {
+  payload ??= await modelsPayload(ctx)
   const id = requested && payload.models.some(m => m.id === requested) ? requested : payload.default
   const t = splitModelId(id)
   if (!t) throw new HttpError(503, 'no model is routable in this harness')
@@ -1366,6 +1372,42 @@ export async function apply(ctx, config) {
 
   // the interfaces the canvas registered (memory only: a restart forgets them, the canvas registers again at boot)
   let registeredProviders = []
+  let nativeDispatch = null
+  if (typeof config?.nativeDispatchPreset === 'string' && config.nativeDispatchPreset.trim()) {
+    const preset = config.nativeDispatchPreset.trim()
+    ctx.inject(['connection', 'subagents', 'agentPresets'], (nctx) => {
+      const connection = nctx.connection
+      if (typeof connection?.admit !== 'function' || typeof nctx.tools?.guard !== 'function') return
+      // Check durable session metadata so restored delegated sessions stay text-only.
+      nctx.tools.guard(({ agent }) => {
+        const header = agent?.session?.header
+        if (header?.origin === 'subagent' && header.agentPreset === preset) return 'ThoughtDAG dispatch is text-only'
+      })
+      const handler = createNativeDispatchHost({
+        ctx: nctx, agentPreset: preset,
+        ownerOf(req) {
+          const peer = connection.admit(req)?.peer
+          return peer?.principal?.kind === 'owner' && typeof peer.id === 'string' ? peer.id : null
+        },
+        readJson(req) {
+          if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+            throw new HttpError(415, 'expected application/json')
+          }
+          return readJson(req, 32 * 1024)
+        },
+        sendJson, resolveParent: id => agentOf(nctx, id),
+        async getSubagents() {
+          const resolved = await nctx.agentPresets.resolve(preset)
+          if (resolved.id !== preset || resolved.broken !== undefined) throw new Error('Dispatch preset unavailable')
+          return nctx.subagents
+        },
+      })
+      nctx.effect(() => {
+        nativeDispatch = handler
+        return () => { if (nativeDispatch === handler) nativeDispatch = null }
+      }, 'thoughtdag: native dispatch')
+    })
+  }
   const api = async (req, res) => {
     try {
       const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
@@ -1373,6 +1415,11 @@ export async function apply(ctx, config) {
       const url = new URL(req.url ?? '/', 'http://dsh.local')
       // full pathname is /<prefix>/api/<rest>; the register prefix strips /api
       const path = url.pathname.slice((prefix + '/api').length)
+      if (path === '/native-dispatch' || path.startsWith('/native-dispatch/')) {
+        if (!nativeDispatch) return sendJson(res, 503, { error: 'Native task dispatch is not enabled' })
+        if (await nativeDispatch(req, res, path)) return
+        return sendJson(res, 404, { error: 'Dispatch not found' })
+      }
       // Durable sessions on disk — the archive ThoughtDAG's canvas imports.
       if (path === '/disksessions' && req.method === 'GET') {
         const dshHome = process.env.DSH_HOME || join(os.homedir(), '.dsh')
@@ -1594,6 +1641,9 @@ export async function apply(ctx, config) {
       }
       if ((path === '/stream' || path === '/claude') && req.method === 'POST') {
         const body = await readJson(req, MAX_CALL_BODY_BYTES)
+        if (body?.harness?.collaboration === true && (path !== '/stream' || !isAgentModelId(body?.model))) {
+          return sendJson(res, 400, { error: 'Collaboration requires a streaming Harness agent model' })
+        }
         if (isAgentModelId(body?.model)) {
           if (path === '/claude') {
             const r = await runAgentTurn(ctx, body, () => {}, () => false, { answerApprovals: false })
@@ -1612,7 +1662,9 @@ export async function apply(ctx, config) {
           return
         }
         // the person's own interface, when the model is one of theirs
-        const own = ownTargetOf(body?.model, ownProvidersOf(body?.providers), registeredProviders)
+        const catalog = await modelsPayload(ctx)
+        const isHostModel = catalog.models.some(m => m.id === body?.model)
+        const own = isHostModel ? null : ownTargetOf(body?.model, ownProvidersOf(body?.providers), registeredProviders)
         if (own) {
           if (path === '/claude') {
             // a caller that gave up (a background call's deadline, a closed page) stops the interface with it
@@ -1637,7 +1689,7 @@ export async function apply(ctx, config) {
           res.end()
           return
         }
-        const target = await targetOf(ctx, body?.model)
+        const target = await targetOf(ctx, body?.model, catalog)
         const options = await callOf(ctx, body, target)
         if (path === '/claude') {
           let text = ''
@@ -1658,6 +1710,14 @@ export async function apply(ctx, config) {
         return
       }
       // ── write direction ──
+      const resultRoute = /^\/sessions\/([^/]+)\/collaboration-result$/.exec(path)
+      if (resultRoute && req.method === 'GET') {
+        const run = url.searchParams.get('run')
+        if (!run || !/^[0-9a-f-]{36}$/.test(run)) return sendJson(res, 400, { error: 'Invalid collaboration run' })
+        const events = await eventsOfSession(ctx, decodeURIComponent(resultRoute[1]))
+        if (events === null) return sendJson(res, 404, { error: 'no such session' })
+        return sendJson(res, 200, { result: collaborationResult(events, run) })
+      }
       const turnsRoute = /^\/sessions\/([^/]+)\/turns$/.exec(path)
       if (turnsRoute !== null && req.method === 'GET') {
         const id = decodeURIComponent(turnsRoute[1])

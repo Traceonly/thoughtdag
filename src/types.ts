@@ -307,6 +307,17 @@ export interface ThoughtData extends Record<string, unknown> {
   /** Provenance of an imported turn. `cwd` is the source session's working
       directory: relative paths the agent wrote ("./fig1.png") resolve
       against it. */
+  collaborationSessionId?: string;
+  collaborationRunId?: string;
+  nativeDispatchPlan?: { id: string; phase: 'staged' | 'running' | 'completed' | 'failed'; count: number };
+  /** Binding for a task card owned by a native dispatch run. */
+  nativeDispatch?: {
+    runId: string;
+    taskId: string;
+    modelId?: string;
+    status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked';
+    childId?: string;
+  };
   importSource?: {
     runner: string; sessionId: string; itemIds: string[]; cwd?: string;
     /** a run the parent turn delegated (Pi's subagent tool, Claude Code's Agent, a Codex child

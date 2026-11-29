@@ -30,7 +30,9 @@ import { estimateNodeHeight } from '../lib/layout';
 import { COLLAPSED_LAYOUT_HEIGHT, LAYOUT_V_GAP } from '../lib/constants';
 import { levelText } from '../lib/ladder-core';
 import { usePlaqueClip } from '../lib/use-plaque-clip';
+import { AskTogether, NodeCollaboration } from './ui/NodeCollaboration';
 import { ApprovalCard } from './ui/ApprovalCard';
+import { NativeDispatchControl, nativeDispatchPreview } from './ui/NativeDispatchControl';
 import { AgentTrace } from './ui/AgentTrace';
 import { AgentRerunButton } from './ui/AgentRerunButton';
 import { SquareTerminal } from 'lucide-react';
@@ -78,10 +80,12 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   // An ask node's first question lives in the shared drafts until sent, like
   // the follow-up box: undoing the node and redoing it brings the words back.
   const askDraftKey = `ask:${id}`;
-  const [editValue, setEditValueState] = useState(() => data.question || useUiStore.getState().drafts[askDraftKey] || '');
+  const sharedAsk = useUiStore(s => s.drafts[askDraftKey] ?? '');
+  const [editValueState, setEditValueState] = useState(data.question);
+  const editValue = data.question ? editValueState : sharedAsk;
   const setEditValue = (v: string) => {
-    setEditValueState(v);
-    if (!data.question) useUiStore.getState().setDraft(askDraftKey, v);
+    if (data.question) setEditValueState(v);
+    else useUiStore.getState().setDraft(askDraftKey, v);
   };
   const [editResponseValue, setEditResponseValue] = useState(data.response);
   const responseRef = useRef<HTMLDivElement>(null);
@@ -120,7 +124,12 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   // keep their working form at every zoom.
   // a running agent waiting on the person keeps its card open at any zoom
   const hasOpenQuestion = !!data.isLoading && (data.pendingApprovals ?? []).some((p) => !p.answered);
-  const zoomedOut = mapMode && !isAwaitingHuman && !isAwaitingAsk && !hasOpenQuestion && !(isParadigmNode && runLocked);
+  const planPhase = data.nativeDispatchPlan?.phase;
+  const keepDispatchOpen = nativeDispatchPreview && (
+    planPhase === 'staged' || planPhase === 'running' || planPhase === 'failed' ||
+    (data.nativeDispatch && data.nativeDispatch.status !== 'completed')
+  );
+  const zoomedOut = mapMode && !isAwaitingHuman && !isAwaitingAsk && !hasOpenQuestion && !(isParadigmNode && runLocked) && !keepDispatchOpen;
   // Glyph tier: the node collapses to one seal — the thinking's skeleton
   const glyphTier = zoomTier === 'glyph' && zoomedOut;
   // Handles move to hug the seal at glyph tier — tell React Flow to re-measure
@@ -249,17 +258,17 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
     setEditingResponse(id, true);
   };
 
-  const handleEditSubmit = () => {
+  const handleEditSubmit = (collaboration = false) => {
     if (!editValue.trim()) return;
     // Unchanged question = the user opened the editor to read or copy, not
     // to regenerate — closing must never cost them their answer.
-    if (editValue.trim() === data.question) { setEditing(id, false); return; }
+    if (!collaboration && editValue.trim() === data.question && (isHuman || (data.response && !data.generationFailed))) { setEditing(id, false); return; }
     if (isHuman) {
       // Human turn: record the question only — no generation on this node;
       // downstream prompt steps answer (and the cascade advances).
       submitHumanTurn(id, editValue.trim());
     } else {
-      editQuestion(id, editValue.trim());
+      editQuestion(id, editValue.trim(), collaboration);
     }
     useUiStore.getState().setDraft(askDraftKey, '');
   };
@@ -737,6 +746,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               {isAwaitingAsk && (
                 <div className="flex items-center justify-end gap-1 mt-1.5 nodrag nopan" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} data-ask-toggles>
                   <SearchToggles size={15} />
+                   {!panelOwnsEditor && !nativeDispatchPreview && !isViewerMode && <AskTogether question={editValue} submit={() => handleEditSubmit(true)} />}
                 </div>
               )}
               {/* Revision confirms explicitly: visible exits instead of an
@@ -749,6 +759,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
                       focus, and stopped so the click never selects the node */}
                   <div className="mr-auto flex items-center gap-1 nodrag nopan" onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} data-edit-toggles>
                     <SearchToggles nodeId={id} size={15} />
+                     {!nativeDispatchPreview && !isViewerMode && <AskTogether question={editValue} submit={() => handleEditSubmit(true)} />}
                   </div>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
@@ -760,7 +771,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={handleEditSubmit}
+                    onClick={() => handleEditSubmit()}
                     disabled={!editValue.trim()}
                     className="text-xs bg-accent hover:bg-accent-strong disabled:opacity-30 disabled:cursor-not-allowed text-white px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
                     data-edit-submit
@@ -772,7 +783,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               {isHuman && (
                 <div className="flex justify-end mt-1.5">
                   <button
-                    onClick={handleEditSubmit}
+                    onClick={() => handleEditSubmit()}
                     disabled={!editValue.trim()}
                     className="text-xs bg-warm hover:opacity-85 disabled:opacity-30 disabled:cursor-not-allowed text-white px-4 py-1.5 rounded-lg transition-all flex items-center gap-1.5"
                   >
@@ -794,6 +805,13 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
             </div>
           )}
 
+          {data.collaborationSessionId && !panelOwnsEditor && !isViewerMode && <NodeCollaboration key={data.collaborationSessionId} sessionId={data.collaborationSessionId} runId={data.collaborationRunId} />}
+
+          {nativeDispatchPreview && !isViewerMode && !isParadigmNode && !data.nativeDispatch && (data.nativeDispatchPlan || !data.isLoading) && (
+            <NativeDispatchControl key={id} nodeId={id} goal={isAwaitingAsk || data.isEditing ? editValue : data.question} />
+          )}
+          {data.nativeDispatch && <p role="status" className="mb-2 text-xs text-ink-muted">{{ pending: '待执行', running: '执行中', completed: '已完成', failed: '执行失败', blocked: '前置任务未完成' }[data.nativeDispatch.status]}</p>}
+          {data.nativeDispatch?.modelId && <p className="mb-2 break-all text-xs text-ink-muted" data-dispatch-model>{data.nativeDispatch.modelId}</p>}
           {/* Highlights */}
           {data.highlights.length > 0 && (
             <div className="mb-3 flex flex-wrap gap-1">
