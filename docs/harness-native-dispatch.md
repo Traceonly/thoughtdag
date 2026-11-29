@@ -1,6 +1,10 @@
 # ThoughtDAG · Harness 原生任务分发
 
-上游：[chenxiachan/thoughtdag](https://github.com/chenxiachan/thoughtdag)，基线 `b1678487fa8f7029d27c217fad5e9ae773158f97`，保留 MIT 许可证。推荐使用个人 GitHub fork，并用 `harness/native-dispatch` 分支维护改造；`upstream` 指向原作者，`origin` 指向自己的 fork。公网 fork 是公开的；若需要控制可见性，则使用导入上游 Git 历史的私有独立仓库。
+上游：[chenxiachan/thoughtdag](https://github.com/chenxiachan/thoughtdag)，基线 `b1678487fa8f7029d27c217fad5e9ae773158f97`，保留 MIT 许可证。发布仓库是本仓库的 `harness/native-dispatch` 分支；`upstream` 指向原作者，`origin` 指向本 fork。公网 fork 是公开的；若需要控制可见性，则使用导入上游 Git 历史的私有独立仓库。
+
+```powershell
+git clone --branch harness/native-dispatch https://github.com/Traceonly/thoughtdag.git
+```
 
 ## 在另一台机器构建
 
